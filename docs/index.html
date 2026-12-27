@@ -1,0 +1,633 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PixelAI — Interactive AI Photo Editor Demo</title>
+  <meta name="description" content="Try PixelAI in your browser: OLED dark photo editor with live sliders, 10 filters, AI prompt editing, Before/After slider, and JPEG/PNG/WebP export." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --oled: #05060a;
+      --surface: #0e1019;
+      --card: #151826;
+      --border: #252a3f;
+      --purple: #8b5cf6;
+      --violet: #a855f7;
+      --blue: #3b82f6;
+      --mint: #34d399;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --grad: linear-gradient(135deg, #7c3aed, #3b82f6);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background: radial-gradient(circle at 10% 10%, rgba(124,58,237,0.2), transparent 36%),
+                  radial-gradient(circle at 90% 80%, rgba(59,130,246,0.18), transparent 40%),
+                  var(--oled);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    header {
+      padding: 14px 22px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(14,16,25,0.84);
+      backdrop-filter: blur(12px);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand-icon {
+      width: 36px; height: 36px; border-radius: 11px; background: var(--grad);
+      display: grid; place-items: center; font-size: 18px;
+    }
+    .brand h1 { font-size: 18px; font-weight: 800; letter-spacing: -0.02em; }
+    .brand small { display: block; font-size: 11px; color: var(--muted); font-weight: 500; }
+
+    .header-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .btn {
+      padding: 9px 14px; border-radius: 11px; border: 1px solid var(--border);
+      background: var(--card); color: var(--text); font-size: 12.5px; font-weight: 600;
+      cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px;
+      transition: transform 0.12s ease, opacity 0.15s ease;
+    }
+    .btn:active { transform: scale(0.97); }
+    .btn-grad { background: var(--grad); border-color: transparent; color: #fff; }
+    .btn-blue { background: #2563eb; border-color: transparent; color: #fff; }
+
+    .workspace {
+      flex: 1;
+      max-width: 1280px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 20px;
+      display: grid;
+      grid-template-columns: 1fr 370px;
+      gap: 20px;
+      align-items: start;
+    }
+
+    .stage-panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 24px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .stage-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .sample-row { display: flex; flex-wrap: wrap; gap: 6px; }
+    .pill {
+      padding: 6px 11px; border-radius: 999px; border: 1px solid var(--border);
+      background: var(--card); color: var(--text); font-size: 11.5px; font-weight: 600; cursor: pointer;
+    }
+    .pill.active { background: rgba(139,92,246,0.22); border-color: var(--purple); color: #e9d5ff; }
+
+    .canvas-shell {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      max-height: 580px;
+      background: #080a10;
+      border-radius: 18px;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border: 1px solid var(--border);
+      user-select: none;
+    }
+
+    canvas {
+      max-width: 100%;
+      max-height: 100%;
+      display: block;
+    }
+
+    #compareOverlay {
+      position: absolute;
+      inset: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+    }
+    #compareOverlay.active { display: flex; pointer-events: auto; cursor: ew-resize; }
+    #beforeCanvas {
+      position: absolute;
+      max-width: 100%;
+      max-height: 100%;
+      clip-path: inset(0 50% 0 0);
+    }
+    #splitHandle {
+      position: absolute;
+      top: 0; bottom: 0; left: 50%;
+      width: 3px;
+      background: linear-gradient(#a855f7, #38bdf8);
+      transform: translateX(-50%);
+    }
+    #splitKnob {
+      position: absolute;
+      top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      width: 38px; height: 38px;
+      border-radius: 50%;
+      background: var(--grad);
+      border: 2px solid #fff;
+      display: grid; place-items: center;
+      font-size: 13px; font-weight: 800; color: #fff;
+    }
+    .ba-label {
+      position: absolute; top: 12px; padding: 4px 10px; border-radius: 999px;
+      font-size: 10.5px; font-weight: 700; letter-spacing: 0.05em;
+    }
+    .ba-before { left: 12px; background: rgba(0,0,0,0.68); }
+    .ba-after { right: 12px; background: rgba(139,92,246,0.88); }
+
+    .ai-toast {
+      position: absolute; inset: 0; background: rgba(5,6,10,0.72);
+      display: none; place-items: center; z-index: 5; backdrop-filter: blur(4px);
+    }
+    .ai-toast.active { display: grid; }
+    .ai-toast-card {
+      background: var(--card); border: 1px solid var(--purple); border-radius: 20px;
+      padding: 20px 26px; text-align: center;
+    }
+    .spinner {
+      width: 36px; height: 36px; border-radius: 50%;
+      border: 3px solid rgba(255,255,255,0.18); border-top-color: var(--violet);
+      animation: spin 0.8s linear infinite; margin: 0 auto 10px;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .inspector {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 24px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .tabs {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      border-bottom: 1px solid var(--border);
+      background: var(--card);
+    }
+    .tab-btn {
+      padding: 12px 6px; border: none; background: transparent; color: var(--muted);
+      font-size: 12px; font-weight: 700; cursor: pointer; border-bottom: 2px solid transparent;
+    }
+    .tab-btn.active { color: #fff; border-bottom-color: var(--purple); }
+
+    .tab-body { padding: 16px; display: flex; flex-direction: column; gap: 13px; max-height: 540px; overflow-y: auto; }
+    .slider-row { display: flex; flex-direction: column; gap: 4px; }
+    .slider-head { display: flex; justify-content: space-between; font-size: 12px; font-weight: 600; }
+    .slider-head span:last-child { color: var(--violet); }
+    input[type="range"] { width: 100%; accent-color: var(--purple); cursor: pointer; }
+
+    .filter-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+    .filter-card {
+      padding: 10px; border-radius: 12px; border: 1px solid var(--border);
+      background: var(--card); cursor: pointer; display: flex; align-items: center; gap: 8px;
+      font-size: 12.5px; font-weight: 600; color: var(--text);
+    }
+    .filter-card.active { border-color: var(--purple); background: rgba(139,92,246,0.18); }
+    .swatch { width: 22px; height: 22px; border-radius: 7px; flex-shrink: 0; }
+
+    .chat-log { display: flex; flex-direction: column; gap: 8px; max-height: 210px; overflow-y: auto; }
+    .bubble {
+      padding: 9px 12px; border-radius: 14px; font-size: 12px; line-height: 1.45;
+      background: var(--card); border: 1px solid var(--border);
+    }
+    .bubble.user { background: #6d28d9; border-color: transparent; align-self: flex-end; max-width: 88%; }
+    .prompt-input-row { display: flex; gap: 6px; }
+    .text-input {
+      flex: 1; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border);
+      background: var(--card); color: var(--text); font-size: 12.5px; font-family: inherit;
+    }
+
+    .footer-note {
+      text-align: center; padding: 14px 20px 22px; color: var(--muted); font-size: 12px;
+    }
+    .footer-note a { color: #a78bfa; text-decoration: none; }
+
+    @media (max-width: 960px) {
+      .workspace { grid-template-columns: 1fr; padding: 14px; }
+      .canvas-shell { aspect-ratio: 4 / 4; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="brand-icon">✨</div>
+      <div>
+        <h1>PixelAI</h1>
+        <small>OLED AI Photo Editor · Interactive Web Demo</small>
+      </div>
+    </div>
+    <div class="header-actions">
+      <button class="btn" onclick="document.getElementById('fileInput').click()">📸 Upload Photo</button>
+      <a class="btn btn-blue" href="https://github.com/Ansh79825/PixelAI/releases/latest/download/PixelAI-debug.apk" target="_blank" rel="noopener">📦 Download APK</a>
+      <a class="btn" href="https://github.com/Ansh79825/PixelAI" target="_blank" rel="noopener">↗ GitHub Source</a>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="stage-panel">
+      <div class="stage-toolbar">
+        <div class="sample-row">
+          <button class="pill active" onclick="loadSample(0, this)">Studio Dusk</button>
+          <button class="pill" onclick="loadSample(1, this)">Golden Horizon</button>
+          <button class="pill" onclick="loadSample(2, this)">Arctic Neon</button>
+        </div>
+        <div class="sample-row">
+          <button class="pill" onclick="undo()" id="undoBtn">↶ Undo</button>
+          <button class="pill" onclick="toggleCompare()" id="compareBtn">⇆ Before / After</button>
+          <button class="pill" onclick="rotate90()">↻ 90°</button>
+          <button class="pill" onclick="flipH()">⇄ Flip</button>
+          <button class="pill" onclick="resetAll()">Reset</button>
+        </div>
+      </div>
+
+      <div class="canvas-shell" id="canvasShell">
+        <canvas id="mainCanvas"></canvas>
+        <div id="compareOverlay">
+          <canvas id="beforeCanvas"></canvas>
+          <div id="splitHandle"><div id="splitKnob">⇆</div></div>
+          <span class="ba-label ba-before">BEFORE</span>
+          <span class="ba-label ba-after">AFTER</span>
+        </div>
+        <div class="ai-toast" id="aiLoader">
+          <div class="ai-toast-card">
+            <div class="spinner"></div>
+            <strong id="aiLoaderText">Applying AI Edit…</strong>
+            <div style="font-size:11.5px;color:var(--muted);margin-top:4px;">Non-destructive pipeline</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="inspector">
+      <div class="tabs">
+        <button class="tab-btn active" onclick="switchTab('ai', this)">✨ AI</button>
+        <button class="tab-btn" onclick="switchTab('adjust', this)">Adjust</button>
+        <button class="tab-btn" onclick="switchTab('filters', this)">Filters</button>
+        <button class="tab-btn" onclick="switchTab('export', this)">Export</button>
+      </div>
+      <div class="tab-body" id="tabBody"></div>
+    </aside>
+  </main>
+
+  <footer class="footer-note">
+    Interactive browser demo mirroring the native Android app built with <strong>Kotlin · Jetpack Compose · Hilt · Room · CameraX · Gemini 4 Hydrogen &amp; Nano Banana 2.1</strong>.
+    No API keys are shipped in client code — see <a href="https://github.com/Ansh79825/PixelAI/tree/main/backend" target="_blank" rel="noopener">/backend</a> for the secure server proxy.
+  </footer>
+
+  <input type="file" id="fileInput" accept="image/*" hidden />
+
+  <script>
+    const FILTERS = [
+      { id: "ORIGINAL", name: "Original", color: "#64748b", b: 1, c: 1, s: 1, sep: 0, hue: 0 },
+      { id: "CINEMATIC", name: "Cinematic", color: "#0ea5e9", b: 0.98, c: 1.22, s: 1.12, sep: 0.08, hue: -6 },
+      { id: "MOODY", name: "Moody", color: "#6366f1", b: 0.88, c: 1.26, s: 0.78, sep: 0.08, hue: 12 },
+      { id: "GOLDEN", name: "Golden", color: "#f59e0b", b: 1.06, c: 1.1, s: 1.22, sep: 0.28, hue: -8 },
+      { id: "NOIR", name: "Noir B&W", color: "#94a3b8", b: 0.95, c: 1.38, s: 0, sep: 0, hue: 0 },
+      { id: "CYBER", name: "Cyber Neon", color: "#d946ef", b: 1.02, c: 1.28, s: 1.48, sep: 0.12, hue: -34 },
+      { id: "VINTAGE", name: "Vintage", color: "#ea580c", b: 1.04, c: 0.96, s: 0.82, sep: 0.42, hue: 0 },
+      { id: "ARCTIC", name: "Arctic", color: "#38bdf8", b: 1.04, c: 1.12, s: 0.95, sep: 0.05, hue: 18 },
+      { id: "PORTRAIT", name: "Portrait", color: "#ec4899", b: 1.08, c: 1.06, s: 1.08, sep: 0.08, hue: 0 },
+      { id: "EMERALD", name: "Emerald", color: "#10b981", b: 1.0, c: 1.16, s: 1.22, sep: 0.06, hue: 26 }
+    ];
+
+    const AI_PROMPTS = [
+      "Make this image look cinematic.",
+      "Make the lighting look professional.",
+      "Convert to noir black and white.",
+      "Add golden hour warmth.",
+      "Apply purple cyberpunk neon tones.",
+      "Give it crisp arctic winter tones."
+    ];
+
+    const state = {
+      tab: "ai",
+      filter: "ORIGINAL",
+      brightness: 100,
+      contrast: 100,
+      saturation: 100,
+      exposure: 100,
+      temperature: 0,
+      blur: 0,
+      vignette: 0,
+      rotation: 0,
+      flip: false,
+      compare: false,
+      split: 50,
+      exportFormat: "image/jpeg",
+      exportQuality: 0.92,
+      history: [],
+      chat: [{ role: "ai", text: "Upload any photo or choose a sample, then tap a smart prompt or type your own edit command!" }]
+    };
+
+    const mainCanvas = document.getElementById("mainCanvas");
+    const mainCtx = mainCanvas.getContext("2d");
+    const beforeCanvas = document.getElementById("beforeCanvas");
+    const beforeCtx = beforeCanvas.getContext("2d");
+    const sourceCanvas = document.createElement("canvas");
+    const sourceCtx = sourceCanvas.getContext("2d");
+
+    function snapshot() {
+      state.history.push(JSON.stringify({
+        filter: state.filter, brightness: state.brightness, contrast: state.contrast,
+        saturation: state.saturation, exposure: state.exposure, temperature: state.temperature,
+        blur: state.blur, vignette: state.vignette, rotation: state.rotation, flip: state.flip
+      }));
+      if (state.history.length > 20) state.history.shift();
+    }
+
+    function undo() {
+      if (!state.history.length) return;
+      Object.assign(state, JSON.parse(state.history.pop()));
+      renderAll();
+    }
+
+    function resetAll() {
+      snapshot();
+      Object.assign(state, { filter: "ORIGINAL", brightness: 100, contrast: 100, saturation: 100, exposure: 100, temperature: 0, blur: 0, vignette: 0, rotation: 0, flip: false });
+      renderAll();
+    }
+
+    function rotate90() { snapshot(); state.rotation = (state.rotation + 90) % 360; renderCanvas(); }
+    function flipH() { snapshot(); state.flip = !state.flip; renderCanvas(); }
+
+    function generateSample(idx) {
+      const w = 960, h = 720;
+      sourceCanvas.width = w; sourceCanvas.height = h;
+      const themes = [
+        ["#131b3a", "#581c87", "#38bdf8"],
+        ["#2a1a14", "#9a3412", "#fbbf24"],
+        ["#0b2620", "#1e3a8a", "#a78bfa"]
+      ];
+      const [c1, c2, glow] = themes[idx % 3];
+      const bg = sourceCtx.createLinearGradient(0, 0, w, h);
+      bg.addColorStop(0, c1); bg.addColorStop(1, c2);
+      sourceCtx.fillStyle = bg; sourceCtx.fillRect(0, 0, w, h);
+
+      const orb = sourceCtx.createRadialGradient(w*0.72, h*0.26, 10, w*0.72, h*0.26, 260);
+      orb.addColorStop(0, glow); orb.addColorStop(1, "transparent");
+      sourceCtx.fillStyle = orb; sourceCtx.fillRect(0, 0, w, h);
+
+      sourceCtx.fillStyle = "rgba(10,14,26,0.9)";
+      sourceCtx.beginPath();
+      sourceCtx.moveTo(0, h*0.78); sourceCtx.lineTo(w*0.22, h*0.44);
+      sourceCtx.lineTo(w*0.45, h*0.64); sourceCtx.lineTo(w*0.72, h*0.36);
+      sourceCtx.lineTo(w, h*0.66); sourceCtx.lineTo(w, h); sourceCtx.lineTo(0, h);
+      sourceCtx.closePath(); sourceCtx.fill();
+
+      // Stylized studio subject
+      sourceCtx.fillStyle = "#e2e8f0";
+      sourceCtx.beginPath(); sourceCtx.arc(w*0.44, h*0.50, 56, 0, Math.PI*2); sourceCtx.fill();
+      sourceCtx.beginPath(); sourceCtx.roundRect(w*0.34, h*0.60, w*0.20, h*0.32, 60); sourceCtx.fill();
+
+      // Stars
+      sourceCtx.fillStyle = "rgba(255,255,255,0.75)";
+      [[0.14,0.18],[0.26,0.28],[0.54,0.14],[0.86,0.40],[0.11,0.44]].forEach(([x,y])=>{
+        sourceCtx.beginPath(); sourceCtx.arc(w*x, h*y, 3.5, 0, Math.PI*2); sourceCtx.fill();
+      });
+
+      sourceCtx.fillStyle = "rgba(255,255,255,0.55)";
+      sourceCtx.font = "700 18px Inter, sans-serif";
+      sourceCtx.textAlign = "center";
+      sourceCtx.fillText("PIXELAI STUDIO SAMPLE", w/2, h*0.94);
+    }
+
+    function loadSample(idx, btn) {
+      document.querySelectorAll(".sample-row .pill").forEach((el, i) => { if (i < 3) el.classList.remove("active"); });
+      if (btn) btn.classList.add("active");
+      generateSample(idx);
+      state.history = [];
+      renderCanvas();
+    }
+
+    document.getElementById("fileInput").addEventListener("change", (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const max = 1200;
+          const ratio = Math.min(1, max / Math.max(img.width, img.height));
+          sourceCanvas.width = Math.round(img.width * ratio);
+          sourceCanvas.height = Math.round(img.height * ratio);
+          sourceCtx.drawImage(img, 0, 0, sourceCanvas.width, sourceCanvas.height);
+          state.history = [];
+          renderCanvas();
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+
+    function renderCanvas() {
+      const rotated = state.rotation % 180 !== 0;
+      const w = rotated ? sourceCanvas.height : sourceCanvas.width;
+      const h = rotated ? sourceCanvas.width : sourceCanvas.height;
+      mainCanvas.width = w; mainCanvas.height = h;
+      beforeCanvas.width = w; beforeCanvas.height = h;
+
+      // Original reference canvas
+      beforeCtx.clearRect(0, 0, w, h);
+      beforeCtx.drawImage(sourceCanvas, (w - sourceCanvas.width)/2, (h - sourceCanvas.height)/2);
+
+      // Edited canvas
+      const f = FILTERS.find(x => x.id === state.filter) || FILTERS[0];
+      const b = (state.brightness / 100) * (state.exposure / 100) * f.b;
+      const c = (state.contrast / 100) * f.c;
+      const s = (state.saturation / 100) * f.s;
+      const hue = f.hue + state.temperature * -0.4;
+      const sep = Math.min(1, f.sep + Math.max(0, state.temperature) / 160);
+
+      mainCtx.save();
+      mainCtx.clearRect(0, 0, w, h);
+      mainCtx.filter = `brightness(${b}) contrast(${c}) saturate(${s}) sepia(${sep}) hue-rotate(${hue}deg) blur(${state.blur}px)`;
+      mainCtx.translate(w / 2, h / 2);
+      mainCtx.rotate((state.rotation * Math.PI) / 180);
+      mainCtx.scale(state.flip ? -1 : 1, 1);
+      mainCtx.drawImage(sourceCanvas, -sourceCanvas.width / 2, -sourceCanvas.height / 2);
+      mainCtx.restore();
+
+      if (state.vignette > 0) {
+        const g = mainCtx.createRadialGradient(w/2, h/2, Math.min(w,h)*0.25, w/2, h/2, Math.max(w,h)*0.72);
+        g.addColorStop(0, "transparent");
+        g.addColorStop(1, `rgba(0,0,0,${state.vignette / 100})`);
+        mainCtx.fillStyle = g;
+        mainCtx.fillRect(0, 0, w, h);
+      }
+
+      document.getElementById("undoBtn").style.opacity = state.history.length ? "1" : "0.45";
+    }
+
+    function toggleCompare() {
+      state.compare = !state.compare;
+      document.getElementById("compareOverlay").classList.toggle("active", state.compare);
+      document.getElementById("compareBtn").classList.toggle("active", state.compare);
+    }
+
+    const overlay = document.getElementById("compareOverlay");
+    function setSplitFromEvent(e) {
+      const rect = overlay.getBoundingClientRect();
+      const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+      state.split = Math.max(5, Math.min(95, ((clientX - rect.left) / rect.width) * 100));
+      beforeCanvas.style.clipPath = `inset(0 ${100 - state.split}% 0 0)`;
+      document.getElementById("splitHandle").style.left = state.split + "%";
+    }
+    let dragging = false;
+    overlay.addEventListener("mousedown", (e) => { dragging = true; setSplitFromEvent(e); });
+    window.addEventListener("mouseup", () => dragging = false);
+    window.addEventListener("mousemove", (e) => { if (dragging) setSplitFromEvent(e); });
+    overlay.addEventListener("touchmove", setSplitFromEvent, { passive: true });
+
+    function runAiPrompt(prompt) {
+      const text = (prompt || "").trim();
+      if (!text) return;
+      state.chat.push({ role: "user", text });
+      document.getElementById("aiLoader").classList.add("active");
+      document.getElementById("aiLoaderText").textContent = "Planning edit with Gemini AI…";
+      setTimeout(() => {
+        snapshot();
+        const low = text.toLowerCase();
+        let reply = "Applied balanced AI auto-enhance with crisp contrast and vibrant clarity.";
+        if (low.includes("cinematic") || low.includes("film")) {
+          Object.assign(state, { filter: "CINEMATIC", contrast: 118, saturation: 110, vignette: 35 });
+          reply = "Applied cinematic teal-and-amber grading with gentle contrast punch & vignette.";
+        } else if (low.includes("light") || low.includes("studio")) {
+          Object.assign(state, { filter: "PORTRAIT", exposure: 112, brightness: 108, contrast: 110, vignette: 20 });
+          reply = "Enhanced studio softbox lighting and balanced shadow exposure.";
+        } else if (low.includes("noir") || low.includes("black") || low.includes("white")) {
+          Object.assign(state, { filter: "NOIR", contrast: 128, vignette: 45 });
+          reply = "Converted to dramatic high-contrast Noir black & white.";
+        } else if (low.includes("gold") || low.includes("warm") || low.includes("sunset")) {
+          Object.assign(state, { filter: "GOLDEN", temperature: 45, saturation: 115 });
+          reply = "Added golden-hour warmth and soft luminous contrast.";
+        } else if (low.includes("cyber") || low.includes("neon") || low.includes("purple")) {
+          Object.assign(state, { filter: "CYBER", contrast: 120, saturation: 130, vignette: 35 });
+          reply = "Transformed with electric purple-blue cyberpunk neon tones.";
+        } else if (low.includes("arctic") || low.includes("snow") || low.includes("winter")) {
+          Object.assign(state, { filter: "ARCTIC", temperature: -45, contrast: 112 });
+          reply = "Applied crisp cool arctic grading (full neural bg swap available via /backend).";
+        } else {
+          Object.assign(state, { filter: "EMERALD", contrast: 112, saturation: 114, brightness: 104 });
+        }
+        state.chat.push({ role: "ai", text: reply });
+        document.getElementById("aiLoader").classList.remove("active");
+        renderAll();
+      }, 900);
+    }
+
+    function switchTab(tab, btn) {
+      state.tab = tab;
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+      if (btn) btn.classList.add("active");
+      renderInspector();
+    }
+
+    function renderInspector() {
+      const body = document.getElementById("tabBody");
+      if (state.tab === "ai") {
+        body.innerHTML = `
+          <div style="font-size:12px;color:var(--muted);">Conversational AI preview (offline mode). Tap a chip or type any edit:</div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;">
+            ${AI_PROMPTS.map(p => `<button class="pill" onclick="runAiPrompt('${p}')">${p}</button>`).join("")}
+          </div>
+          <div class="chat-log">
+            ${state.chat.map(m => `<div class="bubble ${m.role==='user'?'user':''}">${m.text}</div>`).join("")}
+          </div>
+          <div class="prompt-input-row">
+            <input class="text-input" id="promptBox" placeholder="Describe your edit…" onkeydown="if(event.key==='Enter'){runAiPrompt(this.value);this.value='';}" />
+            <button class="btn btn-grad" onclick="const el=document.getElementById('promptBox');runAiPrompt(el.value);el.value='';">Send</button>
+          </div>
+        `;
+      } else if (state.tab === "adjust") {
+        const sliders = [
+          ["Brightness", "brightness", 40, 180, "%"],
+          ["Contrast", "contrast", 50, 200, "%"],
+          ["Saturation", "saturation", 0, 220, "%"],
+          ["Exposure", "exposure", 50, 160, "%"],
+          ["Temperature", "temperature", -60, 60, ""],
+          ["Blur", "blur", 0, 12, "px"],
+          ["Vignette", "vignette", 0, 85, "%"]
+        ];
+        body.innerHTML = sliders.map(([label, key, min, max, unit]) => `
+          <div class="slider-row">
+            <div class="slider-head"><span>${label}</span><span id="val_${key}">${state[key]}${unit}</span></div>
+            <input type="range" min="${min}" max="${max}" value="${state[key]}"
+              onmousedown="snapshot()"
+              oninput="state['${key}']=Number(this.value);document.getElementById('val_${key}').textContent=this.value+'${unit}';renderCanvas();" />
+          </div>
+        `).join("");
+      } else if (state.tab === "filters") {
+        body.innerHTML = `<div class="filter-grid">${FILTERS.map(f => `
+          <button class="filter-card ${state.filter===f.id?'active':''}" onclick="snapshot();state.filter='${f.id}';renderAll();">
+            <span class="swatch" style="background:${f.color}"></span>${f.name}
+          </button>
+        `).join("")}</div>`;
+      } else {
+        body.innerHTML = `
+          <div style="font-size:12.5px;font-weight:700;">Export Format</div>
+          <div class="sample-row">
+            <button class="pill ${state.exportFormat==='image/jpeg'?'active':''}" onclick="state.exportFormat='image/jpeg';renderInspector()">JPEG</button>
+            <button class="pill ${state.exportFormat==='image/png'?'active':''}" onclick="state.exportFormat='image/png';renderInspector()">PNG</button>
+            <button class="pill ${state.exportFormat==='image/webp'?'active':''}" onclick="state.exportFormat='image/webp';renderInspector()">WebP</button>
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><span>Quality</span><span id="qVal">${Math.round(state.exportQuality*100)}%</span></div>
+            <input type="range" min="50" max="100" value="${Math.round(state.exportQuality*100)}"
+              oninput="state.exportQuality=Number(this.value)/100;document.getElementById('qVal').textContent=this.value+'%';" />
+          </div>
+          <button class="btn btn-grad" style="justify-content:center;padding:12px;" onclick="downloadExport()">⬇ Download Edited Photo</button>
+        `;
+      }
+    }
+
+    function downloadExport() {
+      const ext = state.exportFormat.split("/")[1];
+      const url = mainCanvas.toDataURL(state.exportFormat, state.exportQuality);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `PixelAI_export.${ext === 'jpeg' ? 'jpg' : ext}`;
+      a.click();
+    }
+
+    function renderAll() { renderCanvas(); renderInspector(); }
+
+    generateSample(0);
+    renderAll();
+  </script>
+</body>
+</html>
