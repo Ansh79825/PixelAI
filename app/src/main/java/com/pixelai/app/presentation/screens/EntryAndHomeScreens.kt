@@ -596,6 +596,8 @@ private fun QuickStudioTile(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ImageSelectionScreen(
+    isLoadingImage: Boolean = false,
+    errorMessage: String? = null,
     onGalleryUriSelected: (android.net.Uri) -> Unit,
     onCameraFileCaptured: (File) -> Unit,
     onSampleSelected: (Int) -> Unit,
@@ -603,14 +605,81 @@ fun ImageSelectionScreen(
 ) {
     val context = LocalContext.current
     var showCamera by remember { mutableStateOf(false) }
+    var localError by remember { mutableStateOf<String?>(null) }
 
-    val picker = rememberLauncherForActivityResult(
+    val openDocumentFallback = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            localError = null
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            onGalleryUriSelected(uri)
+        }
+    }
+
+    val getContentFallback = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            localError = null
+            onGalleryUriSelected(uri)
+        }
+    }
+
+    val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri -> if (uri != null) onGalleryUriSelected(uri) }
+    ) { uri ->
+        if (uri != null) {
+            localError = null
+            onGalleryUriSelected(uri)
+        }
+    }
+
+    val launchGalleryFallback: () -> Unit = {
+        runCatching {
+            getContentFallback.launch("image/*")
+        }.onFailure {
+            runCatching {
+                openDocumentFallback.launch(arrayOf("image/*"))
+            }.onFailure { err ->
+                localError = err.message ?: "No gallery or file app found to pick images."
+            }
+        }
+    }
+
+    val launchPhotoPicker: () -> Unit = {
+        localError = null
+        val available = runCatching {
+            ActivityResultContracts.PickVisualMedia.isPhotoPickerAvailable(context)
+        }.getOrDefault(false)
+        if (available) {
+            runCatching {
+                photoPicker.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            }.onFailure {
+                launchGalleryFallback()
+            }
+        } else {
+            launchGalleryFallback()
+        }
+    }
 
     val camPermission = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) { granted -> if (granted) showCamera = true }
+    ) { granted ->
+        if (granted) {
+            localError = null
+            showCamera = true
+        } else {
+            localError = "Camera permission denied. Use Gallery / Files or a Studio Sample."
+        }
+    }
 
     if (showCamera) {
         EmbeddedCameraXCapture(
@@ -623,100 +692,160 @@ fun ImageSelectionScreen(
         return
     }
 
-    Scaffold(
-        containerColor = OledBlack,
-        topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = OledBlack),
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                title = { Text("Select Image") }
-            )
-        }
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            Text("Choose a photo to start editing", style = MaterialTheme.typography.headlineMedium)
-            Text(
-                "Originals are never overwritten — all edits remain non-destructive.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = TextSecondary
-            )
-
-            GradientPrimaryButton(
-                text = "Open Android Photo Picker",
-                icon = Icons.Rounded.PhotoLibrary,
-                onClick = {
-                    picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                },
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = StudioCard,
-                border = BorderStroke(1.dp, StudioBorder),
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            containerColor = OledBlack,
+            topBar = {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = OledBlack),
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                        }
+                    },
+                    title = { Text("Select Image") }
+                )
+            }
+        ) { padding ->
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
-                            PackageManager.PERMISSION_GRANTED
-                        if (granted) showCamera = true
-                        else camPermission.launch(Manifest.permission.CAMERA)
-                    }
+                    .fillMaxSize()
+                    .padding(padding)
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Row(
-                    modifier = Modifier.padding(18.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(46.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(CyberBlue.copy(alpha = 0.2f)),
-                        contentAlignment = Alignment.Center
+                Text("Choose a photo to start editing", style = MaterialTheme.typography.headlineMedium)
+                Text(
+                    "Originals are never overwritten — all edits remain non-destructive.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary
+                )
+
+                val displayError = localError ?: errorMessage
+                if (!displayError.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFF3F1316),
+                        border = BorderStroke(1.dp, Color(0xFFF87171)),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Rounded.CameraAlt, contentDescription = null, tint = CyberBlue)
+                        Text(
+                            text = displayError,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color(0xFFFECACA),
+                            modifier = Modifier.padding(12.dp)
+                        )
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Capture with CameraX", style = MaterialTheme.typography.titleMedium)
-                        Text("Take a fresh portrait or scene directly in-app", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                }
+
+                GradientPrimaryButton(
+                    text = "Open Android Photo Picker",
+                    icon = Icons.Rounded.PhotoLibrary,
+                    enabled = !isLoadingImage,
+                    onClick = launchPhotoPicker,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = StudioCard,
+                    border = BorderStroke(1.dp, StudioBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = !isLoadingImage) { launchGalleryFallback() }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(Icons.Rounded.Folder, contentDescription = null, tint = ElectricPurple)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Browse Gallery / Files", style = MaterialTheme.typography.titleMedium)
+                            Text("Fallback picker for all folders, Downloads & cloud photos", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                        }
+                        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = TextSecondary)
                     }
-                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = TextSecondary)
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = StudioCard,
+                    border = BorderStroke(1.dp, StudioBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = !isLoadingImage) {
+                            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                                PackageManager.PERMISSION_GRANTED
+                            if (granted) showCamera = true
+                            else camPermission.launch(Manifest.permission.CAMERA)
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(46.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(CyberBlue.copy(alpha = 0.2f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.CameraAlt, contentDescription = null, tint = CyberBlue)
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Capture with CameraX", style = MaterialTheme.typography.titleMedium)
+                            Text("Take a fresh portrait or scene directly in-app", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                        }
+                        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = TextSecondary)
+                    }
+                }
+
+                Spacer(Modifier.height(4.dp))
+                Text("Or try a Studio Sample", style = MaterialTheme.typography.titleMedium)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    val samples = listOf(
+                        Triple(0, "Studio Dusk", listOf(Color(0xFF1E1B4B), Color(0xFF7C3AED))),
+                        Triple(1, "Golden Horizon", listOf(Color(0xFF431407), Color(0xFFF59E0B))),
+                        Triple(2, "Arctic Neon", listOf(Color(0xFF0B2620), Color(0xFF38BDF8)))
+                    )
+                    samples.forEach { (idx, name, colors) ->
+                        Box(
+                            modifier = Modifier
+                                .size(width = 128.dp, height = 154.dp)
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(Brush.linearGradient(colors))
+                                .clickable(enabled = !isLoadingImage) { onSampleSelected(idx) }
+                                .padding(14.dp),
+                            contentAlignment = Alignment.BottomStart
+                        ) {
+                            Text(name, style = MaterialTheme.typography.labelLarge, color = Color.White)
+                        }
+                    }
                 }
             }
+        }
 
-            Spacer(Modifier.height(6.dp))
-            Text("Or try a Studio Sample", style = MaterialTheme.typography.titleMedium)
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+        if (isLoadingImage) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.65f)),
+                contentAlignment = Alignment.Center
             ) {
-                val samples = listOf(
-                    Triple(0, "Studio Dusk", listOf(Color(0xFF1E1B4B), Color(0xFF7C3AED))),
-                    Triple(1, "Golden Horizon", listOf(Color(0xFF431407), Color(0xFFF59E0B))),
-                    Triple(2, "Arctic Neon", listOf(Color(0xFF0B2620), Color(0xFF38BDF8)))
-                )
-                samples.forEach { (idx, name, colors) ->
-                    Box(
-                        modifier = Modifier
-                            .size(width = 128.dp, height = 160.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(Brush.linearGradient(colors))
-                            .clickable { onSampleSelected(idx) }
-                            .padding(14.dp),
-                        contentAlignment = Alignment.BottomStart
+                Surface(shape = RoundedCornerShape(20.dp), color = StudioCard) {
+                    Column(
+                        modifier = Modifier.padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(name, style = MaterialTheme.typography.labelLarge, color = Color.White)
+                        CircularProgressIndicator(color = ElectricPurple)
+                        Text("Loading image…", color = Color.White)
                     }
                 }
             }

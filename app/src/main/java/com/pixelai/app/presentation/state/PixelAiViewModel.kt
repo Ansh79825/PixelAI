@@ -69,6 +69,7 @@ data class PixelAiUiState(
     val exportConfig: ExportConfig = ExportConfig(),
     val lastExportedUri: Uri? = null,
     val isProcessingAi: Boolean = false,
+    val isLoadingImage: Boolean = false,
     val processingLabel: String = "Applying AI Magic…",
     val isExporting: Boolean = false,
     val showConsentDialog: Boolean = false,
@@ -107,45 +108,68 @@ class PixelAiViewModel @Inject constructor(
 
     fun loadFromGalleryUri(uri: Uri, onReady: () -> Unit) {
         viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingImage = true, errorMessage = null) }
             runCatching {
                 val bmp = ImageEngine.decodeUriSafely(context, uri)
                 val savedPath = ImageEngine.saveBitmapToInternal(context, bmp, "originals")
                 initNewProject(bmp, savedPath, "Gallery Edit")
             }.onSuccess {
+                _uiState.update { it.copy(isLoadingImage = false) }
                 onReady()
             }.onFailure { err ->
-                _uiState.update { it.copy(errorMessage = err.message ?: "Failed to load photo.") }
+                _uiState.update {
+                    it.copy(
+                        isLoadingImage = false,
+                        errorMessage = err.message ?: "Failed to load selected photo. Try Browse Gallery / Files."
+                    )
+                }
             }
         }
     }
 
     fun loadFromCameraFile(file: File, onReady: () -> Unit) {
         viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingImage = true, errorMessage = null) }
             runCatching {
                 val bmp = ImageEngine.decodeFileSafely(file)
                 file.delete()
                 val savedPath = ImageEngine.saveBitmapToInternal(context, bmp, "originals")
                 initNewProject(bmp, savedPath, "Camera Shot")
             }.onSuccess {
+                _uiState.update { it.copy(isLoadingImage = false) }
                 onReady()
             }.onFailure { err ->
                 file.delete()
-                _uiState.update { it.copy(errorMessage = err.message ?: "Camera import failed.") }
+                _uiState.update {
+                    it.copy(
+                        isLoadingImage = false,
+                        errorMessage = err.message ?: "Camera import failed."
+                    )
+                }
             }
         }
     }
 
     fun loadSampleStudio(styleIndex: Int, onReady: () -> Unit) {
         viewModelScope.launch {
-            val bmp = ImageEngine.generateSampleStudioBitmap(styleIndex)
-            val savedPath = ImageEngine.saveBitmapToInternal(context, bmp, "originals")
-            val name = when (styleIndex % 3) {
-                0 -> "Studio Dusk"
-                1 -> "Golden Horizon"
-                else -> "Arctic Neon"
+            _uiState.update { it.copy(isLoadingImage = true, errorMessage = null) }
+            runCatching {
+                val bmp = ImageEngine.generateSampleStudioBitmap(styleIndex)
+                val savedPath = ImageEngine.saveBitmapToInternal(context, bmp, "originals")
+                val name = when (styleIndex % 3) {
+                    0 -> "Studio Dusk"
+                    1 -> "Golden Horizon"
+                    else -> "Arctic Neon"
+                }
+                initNewProject(bmp, savedPath, name)
+            }.onSuccess {
+                _uiState.update { it.copy(isLoadingImage = false) }
+                onReady()
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(isLoadingImage = false, errorMessage = err.message ?: "Failed to load sample.")
+                }
             }
-            initNewProject(bmp, savedPath, name)
-            onReady()
         }
     }
 

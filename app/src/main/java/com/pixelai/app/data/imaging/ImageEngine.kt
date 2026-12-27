@@ -8,6 +8,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.ImageDecoder
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
@@ -57,36 +58,74 @@ object ImageEngine {
         uri: Uri,
         maxEdge: Int = PREVIEW_MAX_EDGE
     ): Bitmap = withContext(Dispatchers.IO) {
-        val resolver = context.contentResolver
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-            ?: throw IllegalStateException("Could not open selected image.")
+        // Copy content URI into a local temp file with a SINGLE stream read.
+        // Prevents SecurityException / null stream on cloud or Photo Picker URIs
+        // when decoding bounds, pixels, and EXIF metadata.
+        val tempFile = File.createTempFile("pixelai_import_", ".img", context.cacheDir)
+        try {
+            val copiedBytes = context.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(tempFile).use { output ->
+                    input.copyTo(output)
+                }
+            } ?: throw IllegalStateException("Could not read the selected image from storage.")
 
-        val sample = computeInSampleSize(bounds.outWidth, bounds.outHeight, maxEdge)
-        val raw = resolver.openInputStream(uri)?.use {
-            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
-        } ?: throw IllegalStateException("Failed to decode image.")
+            if (copiedBytes <= 0L || tempFile.length() == 0L) {
+                throw IllegalStateException("Selected image appears empty. Try another photo.")
+            }
 
-        val rotation = resolver.openInputStream(uri)?.use { stream ->
-            exifRotationDegrees(ExifInterface(stream))
-        } ?: 0f
-
-        downscale(rotateBitmap(raw, rotation), maxEdge)
+            decodeLocalFileSafely(tempFile, maxEdge)
+        } finally {
+            tempFile.delete()
+        }
     }
 
     suspend fun decodeFileSafely(file: File, maxEdge: Int = PREVIEW_MAX_EDGE): Bitmap =
         withContext(Dispatchers.IO) {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(file.absolutePath, bounds)
-            val sample = computeInSampleSize(bounds.outWidth, bounds.outHeight, maxEdge)
-            val raw = BitmapFactory.decodeFile(
-                file.absolutePath,
-                BitmapFactory.Options().apply { inSampleSize = sample }
-            ) ?: throw IllegalStateException("Failed to decode file.")
-            val rotation = runCatching { exifRotationDegrees(ExifInterface(file.absolutePath)) }
-                .getOrDefault(0f)
-            downscale(rotateBitmap(raw, rotation), maxEdge)
+            decodeLocalFileSafely(file, maxEdge)
         }
+
+    private fun decodeLocalFileSafely(file: File, maxEdge: Int): Bitmap {
+        // Prefer modern ImageDecoder on API 28+ (supports JPEG, PNG, WebP, HEIC, HEIF, AVIF + auto EXIF rotation)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val decoded = runCatching {
+                val source = ImageDecoder.createSource(file)
+                ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    decoder.isMutableRequired = true
+                    val longest = max(info.size.width, info.size.height)
+                    if (longest > maxEdge) {
+                        val scale = maxEdge.toFloat() / longest.toFloat()
+                        decoder.setTargetSize(
+                            (info.size.width * scale).roundToInt().coerceAtLeast(1),
+                            (info.size.height * scale).roundToInt().coerceAtLeast(1)
+                        )
+                    }
+                }
+            }.getOrNull()
+            if (decoded != null) return decoded
+        }
+
+        // Fallback to BitmapFactory + guarded ExifInterface
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        val sample = if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+            computeInSampleSize(bounds.outWidth, bounds.outHeight, maxEdge)
+        } else 1
+
+        val raw = runCatching {
+            BitmapFactory.decodeFile(
+                file.absolutePath,
+                BitmapFactory.Options().apply {
+                    inSampleSize = sample
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+            )
+        }.getOrNull() ?: throw IllegalStateException("Unsupported or corrupted image format.")
+
+        val rotation = runCatching { exifRotationDegrees(ExifInterface(file.absolutePath)) }
+            .getOrDefault(0f)
+        return downscale(rotateBitmap(raw, rotation), maxEdge)
+    }
 
     suspend fun saveBitmapToInternal(context: Context, bitmap: Bitmap, folder: String = "projects"): String =
         withContext(Dispatchers.IO) {

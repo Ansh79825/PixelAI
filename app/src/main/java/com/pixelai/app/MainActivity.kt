@@ -141,6 +141,8 @@ private fun PixelAiApp(viewModel: PixelAiViewModel = hiltViewModel()) {
 
             composable(PixelRoute.ImageSelection.route) {
                 ImageSelectionScreen(
+                    isLoadingImage = uiState.isLoadingImage,
+                    errorMessage = uiState.errorMessage,
                     onGalleryUriSelected = { uri ->
                         viewModel.loadFromGalleryUri(uri) {
                             navController.navigate(PixelRoute.PhotoEditor.route) {
